@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -16,6 +15,7 @@ from itertools import islice
 from pathlib import Path
 
 from jevkit_runtime import resolve
+from jevkit_runtime.cli import run_sync
 
 from .index import Index, _digest
 from .inputs import records
@@ -704,8 +704,11 @@ async def aselect(
                     seed=seed,
                     **sampling,
                 )
+            run = None
             if judge:
                 stats.update(judge.stats)
+                run = judge.record()
+                notes.extend(w for w in judge.warnings() if w not in notes)
             results.append(
                 Selection(
                     task,
@@ -717,12 +720,14 @@ async def aselect(
                     stats,
                     notes,
                     per={"field": _per, "value": value, **parts[value]} if _per else None,
+                    run=run,
                 )
             )
         return results if _per else results[0]
     except SemanticError as exc:
         if judge:
             exc.stats = dict(judge.stats)
+            exc.run = judge.record()
         raise
     finally:
         if judge:
@@ -744,19 +749,12 @@ async def aselect_per(data, *, task: str, per: str, tokens: int = 8000, **option
     return await aselect(data, task=task, tokens=tokens, _per=per, **options)
 
 
-def _blocking(call, name: str):
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(call())
-    raise RuntimeError(f"{name}() cannot run inside an event loop; use await a{name}(...)")
-
-
 def select(data, *, task: str, tokens: int = 8000, **options) -> Selection:
-    """Synchronous entry point. In an async app or notebook, use `await aselect(...)`."""
-    return _blocking(lambda: aselect(data, task=task, tokens=tokens, **options), "select")
+    """Synchronous `aselect`. Inside a running event loop, such as a notebook's, it runs on a thread of
+    its own; in an async app, `await aselect(...)` instead."""
+    return run_sync(aselect(data, task=task, tokens=tokens, **options))
 
 
 def select_per(data, *, task: str, per: str, tokens: int = 8000, **options) -> list[Selection]:
     """Synchronous `aselect_per`: one context for each value of the `per` field."""
-    return _blocking(lambda: aselect_per(data, task=task, per=per, tokens=tokens, **options), "select_per")
+    return run_sync(aselect_per(data, task=task, per=per, tokens=tokens, **options))

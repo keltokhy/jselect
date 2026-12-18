@@ -309,6 +309,7 @@ def main(argv=None, *, out=None, err=None, transport=None) -> int:
                         "schema_version": 1,
                         "error": {"type": type(e).__name__, "message": str(e)},
                         "stats": getattr(e, "stats", None),
+                        **({"run": e.run} if getattr(e, "run", None) else {}),
                     }
                 ),
                 file=out,

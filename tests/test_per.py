@@ -173,11 +173,12 @@ def test_per_combines_with_group_by_and_rejects_bad_fields():
 
 def test_async_entry_point_and_zero_budget():
     async def run():
-        with pytest.raises(RuntimeError, match="aselect_per"):
-            select_per(rows(), scorer=Scorer(), **OPTIONS)
-        return await aselect_per(rows(), scorer=Scorer(), **OPTIONS)
+        # Inside a running loop, as in a notebook, the synchronous entry point runs on its own thread.
+        inside = select_per(rows(), scorer=Scorer(), **OPTIONS)
+        return inside, await aselect_per(rows(), scorer=Scorer(), **OPTIONS)
 
-    assert len(asyncio.run(run())) == 4
+    inside, awaited = asyncio.run(run())
+    assert len(awaited) == 4 and [r.context for r in inside] == [r.context for r in awaited]
     empty = select_per(rows(), scorer=Scorer(), **{**OPTIONS, "tokens": 0})
     assert len(empty) == 4 and all(r.context == "" and r.stats["calls"] == 0 for r in empty)
 

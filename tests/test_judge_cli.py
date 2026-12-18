@@ -230,3 +230,20 @@ def test_invalid_gateway_setup_is_actionable_and_does_not_echo_credentials(monke
     assert code == 0 and not result["semantic_configured"]
     assert "complete HTTP or HTTPS URL" in result["hint"]
     assert "fixture-secret" not in out + err
+
+
+def test_semantic_selection_carries_the_runtime_run_record(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    fake = Fake()
+    values = [f"relevant issue {i}" for i in range(5)]
+    result = select(values, task="issues", mode="semantic", cache=False, _transport=httpx.MockTransport(fake))
+    run = result.run
+    assert run["tool"] == "jselect" and run["fields"]["prompt_version"] == "relevance-v2"
+    assert run["usage"]["calls"] == result.stats["calls"] == len(fake.calls)
+    assert run["usage"]["cost"] == result.stats["cost"]
+    assert run["budget"][0]["limit"] == 0.05 and run["budget"][0]["spent"] == result.stats["cost"]
+    assert run["answered_by"][0]["resolved_model"] == "fixture-pinned"
+    assert "useful evidence" in run["questions"][0]["text"]
+    assert json.loads(json.dumps(result.to_dict()))["run"] == run
+    local = select(values, task="issues", mode="local")
+    assert local.run is None and "run" not in local.to_dict()

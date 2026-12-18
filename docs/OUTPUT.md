@@ -21,6 +21,14 @@ Representative sampling was added this way: `schema_version` stays 1, its fields
 
 The example illustrates the envelope; actual token counts and item arrays are computed from the result.
 
+When a Jev provider scored passages, the object also has `run`: the runtime's provenance record
+(`jevkit_runtime.Run`, `record_version` 1). It names the provider, endpoint and requested model, the
+models that answered and how many answers each gave, the question exactly as sent, calls, cache hits,
+retries, tokens, cost and its sources, and the dollar budget with what it spent. jselect's own settings
+(`prompt_version`, `batch_size`, `cached_passages`, `scored_passages`) are under `run.fields`. `run`
+is absent in local mode and with a custom scorer. If more than one model answered for the requested one,
+`warnings` says so.
+
 ## Evidence
 
 `context` is the complete bounded string, including source headers and separators. `tokens` counts
@@ -174,5 +182,6 @@ Errors return exit 2 and:
 {"schema_version":1,"error":{"type":"SemanticError","message":"estimated spend exceeds budget"},"stats":null}
 ```
 
-When available, error stats include work completed before failure. Cached successful decisions remain
+When available, error stats include work completed before failure, and `run` holds the provenance
+record up to the failure. Cached successful decisions remain
 usable on a rerun. No partial evidence bundle is presented as a successful result.

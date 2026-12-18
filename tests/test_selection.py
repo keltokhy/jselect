@@ -100,8 +100,8 @@ def test_async_scorer_and_async_api():
         return [0.9] * len(passages)
 
     async def run():
-        with pytest.raises(RuntimeError, match="aselect"):
-            select(["text"], task="test")
+        # Inside a running loop, as in a notebook, the synchronous entry point runs on its own thread.
+        assert select(["text"], task="test", scorer=scorer).items[0].text == "text"
         return await aselect(["text"], task="test", scorer=scorer)
 
     result = asyncio.run(run())
