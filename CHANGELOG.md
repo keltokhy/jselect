@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+Finish adopting jevkit-runtime 0.4 ([#5](https://github.com/keltokhy/jselect/issues/5)). Still
+`jevkit-runtime>=0.4.2,<0.5.0`; cached scores keep their keys and are reused.
+
+- Spend through the runtime's `Budget`. The up-front refusal now estimates input tokens as the runtime
+  does, instead of UTF-8 bytes plus 1,024, and during the run each request's price is set aside before
+  it is sent, so concurrent requests can no longer overshoot `--budget`.
+- Split batches by the provider's published request limits, instead of hard-coded byte limits that also
+  applied to local servers.
+- Take the pinned model from the runtime's catalog rather than pinning `jev-1.13.0` here; the pin is
+  unchanged.
+- Validate relevance scores as the runtime validates a Noul answer.
+- Add `run` to a semantic `Selection` and its JSON: the runtime's provenance record (who answered, the
+  question as sent, calls, tokens, cost, budget). Mixed model versions are reported in `warnings`.
+  `stats` keeps its keys.
+- `select()` and `select_per()` inside a running event loop, such as a notebook's, now run on a thread
+  instead of raising.
+
 ## 0.5.0
 
 - Move onto jevkit-runtime 0.4 (`>=0.4.2,<0.5.0`), so jselect installs beside the other JevKit tools.

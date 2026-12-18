@@ -85,11 +85,16 @@ class Selection:
     schema_version: int = 1
     # Set by select_per: the field, this context's value, and the value's indexed passage counts.
     per: dict[str, Any] | None = None
+    # The runtime's provenance record of the semantic scoring (jevkit_runtime.Run): who answered, the
+    # questions as sent, calls, tokens, cost and the budget. None when no Jev provider was asked.
+    run: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         if self.per is None:
             del data["per"]
+        if self.run is None:
+            del data["run"]
         for item in data["items"]:
             if item["draws"] is None:
                 del item["draws"]

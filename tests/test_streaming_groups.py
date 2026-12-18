@@ -102,14 +102,25 @@ def test_rechunking_does_not_exceed_shortlist_bound():
     assert max(evaluated) <= 2
 
 
-def test_batch_context_limits_for_unicode():
-    scorer = JevScorer(Backend("fixture", "https://example.test", "fixture", "key", "env"), cache=False)
-    passages = [(i, Passage(str(i), "🌈" * 1600, []), "key") for i in range(16)]
-    planned = list(scorer.plans("🌈" * 3000, passages))
-    assert len(planned) > 2
-    assert sum(len(batch) for batch, body in planned) == len(passages)
-    for _, body in planned:
-        assert len(json.dumps(body, ensure_ascii=False).encode()) < 60000
+def test_batches_fit_the_providers_published_limits_for_unicode():
+    limited = Backend(
+        "fixture",
+        "https://example.test",
+        "fixture",
+        "key",
+        "env",
+        max_request_tokens=64_000,
+        max_read_tokens=32_000,
+    )
+    scorer = JevScorer(limited, batch_size=16, cache=False)
+    passages = [Passage(str(i), f"{i} " + "🌈" * 1600, []) for i in range(16)]
+    stored, batches = scorer.plans("🌈" * 3000, passages)
+    calls = [call for batch in batches for call in batch.calls]
+    assert not stored.hits and len(calls) > 2
+    assert sorted(int(i) for call in calls for i in call.slots.values()) == list(range(16))
+    assert all(call.plan.oversized is None for call in calls)
+    with pytest.raises(SemanticError, match="too large"):
+        scorer.plans("🌈" * 3000, [Passage("big", "🌈" * 40_000, [])])
 
 
 def test_metadata_cannot_overwrite_verified_provenance():

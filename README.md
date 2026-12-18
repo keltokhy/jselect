@@ -276,7 +276,7 @@ with Index.build(records) as index:
     first = index.select(task="What blocks registration?", tokens=500)
     more = index.select(task="What blocks registration?", tokens=500, against=first)
 
-# In an existing event loop or notebook:
+# In a notebook, select() runs on a thread of its own; in an async app, await instead:
 # result = await aselect(records, task="What blocks registration?", tokens=500)
 
 # Bring your existing reranker. Return one finite score in [0, 1] per passage.
@@ -315,12 +315,18 @@ a text-diversity adjustment; 20% of slots are reserved for deterministic explora
 This mode can miss evidence outside the shortlist. Local mode uses lexical scoring and a shortlist.
 
 The defaults are eight passages per request, eight requests in flight, a 20-second total request deadline,
-and a **$0.05 estimated spend budget**. Jev models are versioned (`jev-1.13.0` on TypeSafe and
-`typesafe/jev-1.13` on OpenRouter); responses report the served model when available. Requests retry
-transient errors within the deadline. Errors retain completed cache entries for the next run.
+and a **$0.05 spend budget**. Jev models are pinned to a release by jevkit-runtime's catalog
+(`jev-1.13.0` on TypeSafe and `typesafe/jev-1.13` on OpenRouter); `--model jev-latest` asks for the
+alias instead, and a run whose cached answers came from more than one model says so in `warnings`.
+Responses report the served model when available. Requests retry transient errors within the deadline.
+Errors retain completed cache entries for the next run. A batch is split further wherever the provider's
+published request limits require it.
 
-The dollar guard uses a conservative UTF-8 byte estimate and the listed Jev input price. Actual provider
-or gateway pricing and unreported usage can differ; this is not a provider-enforced billing cap. JSON
+Before sending anything, jselect estimates the whole scan's input tokens and refuses a run that would not
+fit `--budget`. While it runs, jevkit-runtime's budget sets each request's estimated price aside before
+sending it (at 1.5 times the list price until the provider reports a charge, then at the dearest rate
+seen), so requests in flight together cannot overspend it. Actual provider or gateway pricing and
+unreported usage can differ; this is not a provider-enforced billing cap. JSON
 reports measured cost when available and marks list-price estimates. Failed requests without usage
 reports may have incurred additional costs. Use `--budget` to bound estimated semantic spend and
 `--batch-size` to bound each request. To cap the number of passages evaluated, explicitly use
