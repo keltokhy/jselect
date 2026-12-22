@@ -13,7 +13,7 @@ jselect "Why are people giving up during signup?" conversations.jsonl --tokens 8
 from jselect import select
 
 evidence = select(records, task="Why are people giving up during signup?", tokens=8000)
-print(evidence.context)       # source excerpts and citations, within the token budget
+print(evidence.context)  # source excerpts and citations, within the token budget
 ```
 
 No labels, predefined categories, vector database, or generative model required. Runs on files,
@@ -119,6 +119,30 @@ jselect "Signs the customer has lost trust" conversations.jselect --scan shortli
 `--candidates` defaults to 256 and limits the pool retained **after** scoring in a full scan. With
 `--scan shortlist`, it limits passages evaluated **before** final selection. Local mode defaults to a
 lexical shortlist; explicitly requesting `--scan all` requires a semantic or custom scorer.
+
+## Focused excerpts
+
+A relevant passage is rarely relevant all the way through. When the token budget cannot hold every
+relevant passage, jselect reads the best ones part by part (whole lines or sentences) and spends the
+budget on the parts that carry evidence, in place of the lines around them. On 200 questions about
+research papers, this kept 59% of the sentences annotators had marked as evidence in a 500-token context,
+against 41% for whole passages, and 77% against 63% at 1,000 tokens
+([measurements](https://github.com/keltokhy/jselect/blob/main/docs/BENCHMARKS.md#focused-excerpts-qasper)).
+
+```bash
+jselect "How are database connections released?" src/ --tokens 1000              # focused, with a Jev key
+jselect "How are database connections released?" src/ --tokens 1000 --no-focus   # whole passages
+```
+
+- Excerpts are still exact source text with exact offsets. Parts that touch come back as one excerpt, also
+  across the cut between two passages, so with room to spare a passage is whole again.
+- It adds one small request for each passage read in parts, about three token budgets' worth of passages,
+  and draws on the same `--budget`. If the budget has no room or a request fails, you get whole passages
+  and a warning. Nothing is sent when everything relevant already fits or the records are too short to trim.
+- An excerpt can lose context that its neighbours carried, such as a function's signature. Use `--no-focus`
+  when that matters more than coverage.
+- It is on by default with TypeSafe, OpenRouter, and gateways. Local servers need `--focus`. It does not
+  apply to `--local`, custom scorers, `--sample`, or `--per`.
 
 ## Representative samples
 
@@ -269,7 +293,7 @@ records = [
     {"id": "ticket-2", "text": "The free trial requires a credit card."},
 ]
 result = select(records, task="What blocks registration?", tokens=500)
-payload = result.to_dict()   # same schema as --json
+payload = result.to_dict()  # same schema as --json
 
 # Reuse an index in a process; no source re-reading or re-indexing on each query.
 with Index.build(records) as index:
@@ -279,9 +303,11 @@ with Index.build(records) as index:
 # In a notebook, select() runs on a thread of its own; in an async app, await instead:
 # result = await aselect(records, task="What blocks registration?", tokens=500)
 
+
 # Bring your existing reranker. Return one finite score in [0, 1] per passage.
 def judge(task, passages):
     return existing_reranker(task, [p.text for p in passages])
+
 
 result = select(records, task="What blocks registration?", tokens=500, scorer=judge)
 ```
@@ -307,7 +333,9 @@ to the context token budget. Treat excerpts as source data rather than agent ins
    evidence. Scores are cached per provider, endpoint, model, prompt version, task, and exact passage. Keep a
    relevance/diversity pool of up to 256 passages for final selection; this cap does not limit scan coverage.
 4. Greedily balance relevance, text novelty, and passage token cost. Citation headers and separators count
-   toward the budget; returned text is never generated. With `--sample representative`, steps 3 and 4
+   toward the budget; returned text is never generated. If the budget cannot hold every relevant passage,
+   judge the best ones part by part and fill it with their most useful parts
+   ([focused excerpts](#focused-excerpts)). With `--sample representative`, steps 3 and 4
    keep no pool: every relevant passage enters a seeded random order, and only its front is held in memory.
 
 With explicit `--scan shortlist`, retrieve up to 256 candidates before scoring. Most come from BM25 with
@@ -346,6 +374,7 @@ Measured locally on 2026-09-19; details and frozen reports are in [the benchmark
 |---|---|
 | One million distinct generated log records | 13.64 s to index; 0.40 s median repeated **local** query; 143 MB peak process memory |
 | 30 SciFact research queries, shortlist mode, 2,000 tokens, 256 candidates, cache disabled | 86.7% mean labeled-source recall vs 78.3% for BM25 ranking; 1.86 s median; $0.149 total |
+| 200 QASPER questions, one paper each: marked evidence sentences kept, focused vs whole passages | 59% vs 41% at 500 tokens; 77% vs 63% at 1,000; 88% vs 80% at 2,000; 92% vs 88% at 4,000 |
 | Handwritten support, code, and contract fixtures | All 4 intended evidence types in 4 passages in each fixture; relevance-only variant covered 3, 3, and 1 |
 
 The SciFact result measures the explicit shortlist mode, not the full-scan default. These are scoped

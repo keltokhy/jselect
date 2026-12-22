@@ -68,6 +68,7 @@ def main():
     p.add_argument("--budget", type=float, default=0.15, help="maximum measured spend across this run")
     p.add_argument("--seed", type=int, default=1909)
     p.add_argument("--no-cache", action="store_true")
+    p.add_argument("--focus", action="store_true", help="narrow passages to parts (off: published protocol)")
     args = p.parse_args()
     root, sha = dataset()
     path = root / "corpus.jselect"
@@ -96,7 +97,7 @@ def main():
     cache_label = "cold" if args.no_cache else "cache-enabled"
     destination = output / (
         f"scifact-{args.mode}-q{args.queries}-c{args.candidates}-s{args.seed}"
-        f"-{PROMPT_VERSION}-{cache_label}.json"
+        f"-{PROMPT_VERSION}-{cache_label}{'-focus' if args.focus else ''}.json"
     )
 
     def checkpoint(error=None):
@@ -141,6 +142,7 @@ def main():
                     budget=min(0.05, args.budget - spent),
                     cache=not args.no_cache,
                     timeout=40,
+                    focus=args.focus if args.mode == "semantic" else None,
                 )
             except SemanticError as e:
                 spent += getattr(e, "stats", {}).get("cost", 0)
