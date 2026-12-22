@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+- Focus excerpts when the token budget is tight. With a Jev provider, the best passages are read part by
+  part and the budget goes to the lines and sentences that carry evidence, instead of to whole passages. On
+  200 QASPER questions this kept 59% of the marked evidence against 41% in 500 tokens, and 77% against 63%
+  in 1,000. **This changes default output**; `--no-focus` (`focus=False`) returns whole passages. Local mode,
+  custom scorers, `--sample` and `--per` are unchanged, and local servers need `--focus`.
 
 Finish adopting jevkit-runtime 0.4 ([#5](https://github.com/keltokhy/jselect/issues/5)). Still
 `jevkit-runtime>=0.4.2,<0.5.0`; cached scores keep their keys and are reused.

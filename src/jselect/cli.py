@@ -130,6 +130,12 @@ def parser_for(command):
         help="draw relevant passages at random instead of favoring the most relevant and novel",
     )
     p.add_argument("--seed", type=int, help="random seed for --sample (default: 0)")
+    p.add_argument(
+        "--focus",
+        action=argparse.BooleanOptionalAction,
+        help="when space is short, keep only the useful parts of passages (default with Jev; "
+        "--no-focus returns whole passages)",
+    )
     p.add_argument("--api", choices=list(PROVIDERS))
     p.add_argument("--model", help="override the pinned Jev model")
     p.add_argument(
@@ -245,6 +251,7 @@ def main(argv=None, *, out=None, err=None, transport=None) -> int:
                 against=args.against,
                 sample=args.sample,
                 seed=args.seed if args.seed is not None else 0,
+                focus=args.focus,
                 api=args.api,
                 model=args.model,
                 budget=args.budget,

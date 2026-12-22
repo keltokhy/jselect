@@ -38,6 +38,10 @@ the exact field the task needs. Use `inspect INDEX --json` for counts and `show 
 to read an indexed passage identified by `items[].sources[].passage_id`. For a fitted excerpt,
 this retrieves its original parent passage. `index --force` rebuilds a changed snapshot.
 
+When the budget cannot hold every relevant passage, Jev scoring returns focused excerpts: the useful lines
+or sentences of the best passages, still exact text with exact offsets. If you need surrounding context, such
+as a whole function, add `--no-focus`, raise `--tokens`, or read the parent passage with `show`.
+
 Semantic/custom scoring defaults to `--scan all`, evaluating every eligible passage before retaining a
 bounded pool for final selection. Local mode defaults to a lexical shortlist. Inspect
 `stats.source_passages_considered`, `stats.passages_evaluated`, and warnings before drawing conclusions.

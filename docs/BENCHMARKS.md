@@ -55,6 +55,39 @@ and records errors and available spending stats.
 
 Frozen result: [SciFact cold run](benchmarks/scifact-cold.json).
 
+## Focused excerpts: QASPER
+
+Measured 2026-12-22 with `jev-1.13.0` on TypeSafe. Source:
+[QASPER](https://allenai.org/data/qasper), questions about research papers whose annotators highlighted the
+sentences that answer them. Each question is asked of one paper's full text. A sentence counts as kept only
+if a single returned excerpt contains all of it.
+
+```bash
+uv run python bench/focus.py --questions 200 --seed 1910
+```
+
+| Token budget | Whole passages | Focused | Gain, 95% bootstrap interval | Questions better / worse |
+|---:|---:|---:|---:|---:|
+| 500 | 41.3% | 59.2% | +12.5 to +23.4 points | 58 / 13 |
+| 1,000 | 62.8% | 76.9% | +8.9 to +19.4 points | 55 / 12 |
+| 2,000 | 80.0% | 88.0% | +4.2 to +12.0 points | 33 / 9 |
+| 4,000 | 87.8% | 92.5% | +2.3 to +7.4 points | 16 / 1 |
+
+Both variants use the same passages and relevance scores. Whole passages also leave more of a small budget
+unused (377 of 500 tokens filled on average, against 481), which is part of the difference. Focusing cost
+about $0.0003 more per question.
+
+The method was tuned on QASPER's training papers and these are 200 questions from its development papers.
+They were run twice: after the first run, joining excerpts across the cut between two passages was added to
+fix sentences split there, a fault then studied on training papers. The first run gave 56.6%, 71.2%, 80.6%
+and 86.3%. Questions about one paper do not show how focusing does on code, conversations, or large mixed
+collections. The bootstrap resamples questions, although some share a paper.
+
+On the 30 SciFact queries above, rerun on OpenRouter, focusing left source-document recall at 86.7%: those
+abstracts are about one passage long and 2,000 tokens holds several.
+
+Frozen result: [QASPER run](benchmarks/focus-qasper.json).
+
 ## Cross-domain selection fixtures
 
 `uv run python bench/scenarios.py` creates 75 records per task: 24 near-repeated relevant passages,

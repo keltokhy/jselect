@@ -71,6 +71,22 @@ include `group_by`, `group_id`, and overlapping `members` with original file/row
 character spans in the group's canonical text. Input order is preserved. Group context headers list the
 source rows; detailed member mappings are available in JSON.
 
+## Focused excerpts
+
+With a Jev provider, `stats.focus` says whether focusing was on, and `stats.focused_passages` how many
+passages were read in parts; 0 means whole passages were returned, because everything relevant fit, the
+passages were too short to trim, or focusing failed (`warnings` says so). When it was above 0:
+
+- `text` is one or more consecutive parts of a passage: an exact substring, with exact `start`, `end`,
+  `line` and `id`. Several items can come from one passage. An excerpt that runs on into the neighbouring
+  passage names the first in `passage_id`.
+- `relevance` and `novelty` are those of the passage the excerpt was cut from. Items are ordered by passage,
+  best first, then by position.
+- `--max-items` caps the excerpts.
+- `stats.selection_method` is `greedy_parts_by_passage_value`, `stats.focus_seconds` is the time taken, and
+  `run.fields` has `focus_version` and `focused_passages`. `calls` and `cost` include this work.
+- With `--against`, earlier excerpts of 40 characters or more are cut out of the passages that hold them.
+
 ## Representative samples
 
 With `--sample representative`, items are a seeded random sample instead of a relevance/novelty

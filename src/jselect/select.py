@@ -17,11 +17,15 @@ from pathlib import Path
 from jevkit_runtime import resolve
 from jevkit_runtime.cli import run_sync
 
+from .focus import REACH, assemble, excerpt, open_parts, repeats
 from .index import Index, _digest
 from .inputs import records
 from .judge import PROVIDERS, JevScorer, SemanticError, validate_score
 from .text import chunks, count_tokens, features, similarity, words
 from .types import PER, Evidence, Passage, Selection, merge_passages
+
+# Where focusing has been measured: the hosted Jev providers. Local servers can ask for it.
+FOCUS_BY_DEFAULT = {"typesafe", "openrouter", "gateway"}
 
 
 def render_item(item: Evidence | Passage, number: int, *, sample: bool = False) -> str:
@@ -113,23 +117,10 @@ def fit_passages(
         body_tokens = count_tokens(p.text, encoding)
         size = max(8, min(len(p.text) - 1, int(len(p.text) * allowance / max(body_tokens, 1) * 0.75)))
         for start, end in chunks(p.text, size, min(size // 5, 160)):
-            text = p.text[start:end]
-            refs = []
-            for old in p.sources:
-                ref = dict(old)
-                ref.update(start=old["start"] + start, end=old["start"] + end)
-                if "members" in old:
-                    ref["members"] = [
-                        m for m in old["members"] if m["end"] > ref["start"] and m["start"] < ref["end"]
-                    ]
-                if not old.get("structured"):
-                    ref["line"] += p.text[:start].count("\n")
-                    ref["end_line"] = ref["line"] + text.rstrip("\n").count("\n")
-                refs.append(ref)
-            score = p.retrieval_score
+            part = excerpt(p, start, end)
             if local:
-                score *= len(query & set(words(text))) / max(len(query), 1)
-            part = Passage(_digest(text), text, refs, p.occurrences, score)
+                share = len(query & set(words(part.text))) / max(len(query), 1)
+                part = replace(part, retrieval_score=p.retrieval_score * share)
             if count_tokens(render_item(part, 1, sample=sample), encoding) <= tokens:
                 result.append(part)
             elif len(part.text) < len(p.text) and len(part.text) > 8:
@@ -227,6 +218,84 @@ def pack(
         for i in eligible:
             redundancy[i] = max(redundancy[i], similarity(vectors[i], vectors[best], weights))
     return selected
+
+
+async def focus_passages(
+    whole: list[Evidence],
+    pool: list[Passage],
+    judge: JevScorer,
+    *,
+    task: str,
+    tokens: int,
+    encoding: str,
+    diversity: float,
+    previous: list[str],
+    max_items: int | None,
+    **options,
+) -> tuple[list[Evidence], int]:
+    """Spend the token budget on the most useful parts of the best passages, instead of whole passages.
+
+    `whole` is what `pack` chose. When the budget had no room for some relevant passage, the best
+    passages, up to REACH budgets' worth, are judged part by part, and parts enter in order of their
+    passage's value times the square root of their own relevance until the budget is full. Parts that
+    touch come out as one excerpt, so with room to spare a passage is whole again. Returns the evidence
+    and how many passages were read in parts; `whole` comes back untouched when there is nothing to gain.
+    """
+    wide = pack(
+        pool,
+        [p.retrieval_score for p in pool],
+        tokens=tokens * REACH,
+        encoding=encoding,
+        diversity=diversity,
+        previous=previous,
+        max_items=max_items,
+        **options,
+    )
+    passages = [Passage(e.id, e.text, e.sources, e.occurrences, e.relevance) for e in wide]
+    already = repeats(passages, previous)
+    returned = already != repeats(passages, [])
+    if not returned and {e.id for e in wide} <= {e.id for e in whole}:
+        return whole, 0
+    spans = [open_parts(p.text, blocked) for p, blocked in zip(passages, already, strict=True)]
+    if all(found == [(0, len(p.text))] for p, found in zip(passages, spans, strict=True)):
+        return whole, 0  # short passages have nothing to trim
+    reading = [i for i, found in enumerate(spans) if found]
+    scores = await judge.focus(task, [[passages[i].text[a:b] for a, b in spans[i]] for i in reading])
+    ranked = []
+    for i, relevances in zip(reading, scores, strict=True):
+        value = wide[i].relevance * (1 - diversity * (1 - wide[i].novelty))
+        ranked += [
+            (-value * math.sqrt(score), i, span) for span, score in zip(spans[i], relevances, strict=True)
+        ]
+    order = [(i, span) for _, i, span in sorted(ranked)]
+    chosen_by = f"{options['mode']} relevance; the budget goes to the most useful parts of varied passages"
+
+    def build(chosen) -> list[Evidence]:
+        found = [(p, wide[i].novelty) for i, p in assemble(passages, chosen)]
+        novelty = {p.text: n for p, n in reversed(found)}
+        return [
+            Evidence(p.id, p.text, p.sources, p.occurrences, p.retrieval_score, novelty[p.text], chosen_by)
+            for p in merge_passages([p for p, _ in found])
+        ]
+
+    def fits(chosen) -> bool:
+        items = build(chosen)
+        if max_items is not None and len(items) > max_items:
+            return False
+        return count_tokens(render(items), encoding) <= tokens
+
+    # The longest run of best parts that fits, then any later part that still does.
+    low, high = 0, len(order)
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if fits(order[:middle]) else (low, middle - 1)
+    chosen, misses = order[:low], 0
+    for part in order[low:]:
+        if fits([*chosen, part]):
+            chosen.append(part)
+        elif (misses := misses + 1) == 8:
+            break
+    return build(chosen), len(reading)
 
 
 def _uniform(*parts) -> float:
@@ -414,6 +483,7 @@ async def aselect(
     scan: str | None = None,
     sample: str | None = None,
     seed: int = 0,
+    focus: bool | None = None,
     chunk_size: int = 1800,
     overlap: int = 240,
     _transport=None,
@@ -427,6 +497,8 @@ async def aselect(
     the lexical shortlist. Set `scan="shortlist"` to bound passages evaluated before scoring.
     `sample="representative"` replaces relevance/novelty selection with a seeded random draw from
     every passage at or above `threshold` (default 0.5; any lexical match in local mode).
+    `focus` spends a tight token budget on the useful parts of passages rather than whole passages. It
+    is on by default when a Jev provider scores a single context; `focus=False` returns whole passages.
     """
     started = time.perf_counter()
     if not isinstance(task, str) or not task.strip() or len(task) > 4000:
@@ -462,6 +534,12 @@ async def aselect(
             "semantic mode needs TYPESAFE_API_KEY or OPENROUTER_API_KEY; use --mode local offline"
         )
     mode = "custom" if scorer else "semantic" if backend else "local"
+    if focus and (sample or _per):
+        raise ValueError("--focus applies to one relevance selection; omit it with --sample or --per")
+    if focus and tokens and mode != "semantic":
+        raise ValueError("--focus needs semantic scoring with a configured provider")
+    if focus is None:
+        focus = bool(backend and backend.name in FOCUS_BY_DEFAULT and not (sample or _per))
     if scan is None:
         scan = "shortlist" if mode == "local" and not (sample or _per) else "all"
     if scan == "all" and mode == "local" and not (sample or _per):
@@ -648,6 +726,7 @@ async def aselect(
                 "Only shortlisted passages were scored; relevant evidence may exist outside the shortlist."
             )
         results = []
+        focused, focus_seconds = 0, 0.0
         for value, group in groups.items():
             scored = time.perf_counter()
             if sample:
@@ -667,6 +746,26 @@ async def aselect(
                     max_items=max_items,
                     mode=mode,
                 )
+                if focus and judge:
+                    t0 = time.perf_counter()
+                    try:
+                        items, focused = await focus_passages(
+                            items,
+                            group.pool,
+                            judge,
+                            task=task,
+                            tokens=tokens,
+                            encoding=encoding,
+                            diversity=diversity,
+                            threshold=threshold,
+                            previous=prior,
+                            max_items=max_items,
+                            mode=mode,
+                        )
+                    except SemanticError as exc:
+                        # The passages are already chosen and paid for; only their trimming is lost.
+                        warnings.append(f"Passages were not narrowed to their useful parts: {exc}")
+                    focus_seconds = time.perf_counter() - t0
             context = render_sample(items, encoding) if sample else render(items)
             notes = list(warnings)
             if not items:
@@ -689,7 +788,7 @@ async def aselect(
                 "index_seconds": indexed - started if own_index else 0.0,
                 "retrieval_seconds": retrieved - retrieval_start - scoring_seconds,
                 "scoring_seconds": scoring_seconds,
-                "selection_seconds": time.perf_counter() - scored,
+                "selection_seconds": time.perf_counter() - scored - focus_seconds,
                 "seconds": time.perf_counter() - started,
                 "selection_method": "greedy_relevance_novelty_per_token",
                 "diversity": diversity,
@@ -706,7 +805,11 @@ async def aselect(
                 )
             run = None
             if judge:
-                stats.update(judge.stats)
+                stats.update(judge.stats, focus=focus, focused_passages=focused)
+                if focus:
+                    stats["focus_seconds"] = focus_seconds
+                if focused:
+                    stats["selection_method"] = "greedy_parts_by_passage_value"
                 run = judge.record()
                 notes.extend(w for w in judge.warnings() if w not in notes)
             results.append(
